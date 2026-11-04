@@ -190,6 +190,7 @@ input.celda-bloqueada,select.celda-bloqueada,textarea.celda-bloqueada{opacity:0.
   transition:filter .15s;
 }
 .btn:hover{filter:brightness(0.92);}
+.btn:disabled{opacity:0.45;cursor:not-allowed;filter:none;}
 .btn-primario{background:var(--azul);color:#fff;}
 .btn-acento{background:var(--azul-acento);color:#fff;}
 .btn-secundario{background:#e2e8f0;color:#334155;}
@@ -806,6 +807,22 @@ function fechaTurnoActual(){
   return y + '-' + m + '-' + dia;
 }
 
+/* ---- Bloqueo de días anteriores ----
+   No se pueden iniciar, continuar ni agregar registros con fecha anterior al día de HOY (hora local).
+   Se compara contra el día calendario y no contra la fecha de turno para que, entre las 22:00 y las 24:00,
+   el turno de tarde todavía pueda terminar de capturar su última muestra. */
+const MSG_FECHA_ANTERIOR = 'No se pueden agregar ni continuar registros de días anteriores. Para ver registros pasados usa la pestaña Consultar.';
+function fechaHoyLocal(){
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function fechaEsAnterior(f){ return !!f && f < fechaHoyLocal(); }
+/* Marca la fecha mínima en los selectores de fecha de captura (el calendario no deja elegir días pasados) */
+function aplicarFechaMinima(){
+  const min = fechaHoyLocal();
+  ['c-fecha','chk-fecha'].forEach(id=>{ const el = document.getElementById(id); if(el) el.min = min; });
+}
+
 const MUESTRAS = ['M1','M2','M3','M4','M5','M6','M7'];
 const ATRIBUTOS = [
   'Arrugas','Bloqueo','Costilla','Deslamine','Grumos y/o plastas','Mal olor',
@@ -899,6 +916,14 @@ function crearChecklistDraftVacio(){
   document.getElementById('c-fecha').value = draft.fecha;
   document.getElementById('inicio-fecha').value = fechaTurnoActual();
   document.getElementById('inicio-turno').value = turnoActualSugerido();
+  aplicarFechaMinima();
+  // Si escriben a mano una fecha anterior, se regresa a la fecha del turno y se avisa
+  document.getElementById('c-fecha').addEventListener('change', function(){
+    if(fechaEsAnterior(this.value)){ this.value = fechaTurnoActual(); mostrarMsgSesion(MSG_FECHA_ANTERIOR, true); }
+  });
+  document.getElementById('chk-fecha').addEventListener('change', function(){
+    if(fechaEsAnterior(this.value)){ this.value = fechaTurnoActual(); mostrarMsgSesionChk(MSG_FECHA_ANTERIOR, true); }
+  });
   refrescarTodo();
   renderLista();
   renderGraficas();
@@ -913,6 +938,7 @@ function crearChecklistDraftVacio(){
   // solo mientras no se haya iniciado captura y el usuario no haya cambiado la fecha a mano.
   let ultimaFechaAuto = fechaTurnoActual();
   setInterval(()=>{
+    aplicarFechaMinima();
     const nueva = fechaTurnoActual();
     if(!inicioManual){
       const iF = document.getElementById('inicio-fecha');
@@ -954,6 +980,10 @@ function calcularFolio(linea, fecha, turno){
 async function iniciarOContinuar(){
   const fecha = document.getElementById('c-fecha').value || fechaTurnoActual();
   const turno = document.getElementById('c-turno').value;
+  if(fechaEsAnterior(fecha)){
+    mostrarMsgSesion(MSG_FECHA_ANTERIOR, true);
+    return;
+  }
   if(!lineaSeleccionada){
     mostrarMsgSesion('Selecciona una línea antes de continuar.', true);
     return;
@@ -1400,6 +1430,10 @@ function calcularFolioChk(linea, fecha, turno){
 async function iniciarOContinuarChk(){
   const fecha = document.getElementById('chk-fecha').value || fechaTurnoActual();
   const turno = document.getElementById('chk-turno').value;
+  if(fechaEsAnterior(fecha)){
+    mostrarMsgSesionChk(MSG_FECHA_ANTERIOR, true);
+    return;
+  }
   if(!checklistLineaSeleccionada){
     mostrarMsgSesionChk('Selecciona una línea antes de continuar.', true);
     return;
@@ -1729,6 +1763,7 @@ function activarTab(vista){
 function irACapturar(linea){
   const fecha = document.getElementById('inicio-fecha').value || fechaTurnoActual();
   const turno = document.getElementById('inicio-turno').value;
+  if(fechaEsAnterior(fecha)){ alert(MSG_FECHA_ANTERIOR); return; }
   const folio = calcularFolio(linea, fecha, turno);
   const mismaSesion = sesionIniciada && draft.folio === folio;
   if(!mismaSesion){
@@ -1750,6 +1785,7 @@ function irACapturar(linea){
 function irAChecklist(linea){
   const fecha = document.getElementById('inicio-fecha').value || fechaTurnoActual();
   const turno = document.getElementById('inicio-turno').value;
+  if(fechaEsAnterior(fecha)){ alert(MSG_FECHA_ANTERIOR); return; }
   const folio = calcularFolioChk(linea, fecha, turno);
   const mismaSesion = checklistSesionIniciada && checklistDraft.folio === folio;
   if(!mismaSesion){
@@ -1772,8 +1808,10 @@ function renderInicio(){
   const fecha = fechaEl.value || fechaTurnoActual();
   const turno = document.getElementById('inicio-turno').value || turnoActualSugerido();
   const etiquetaTurno = ({Dia:'Día', Tarde:'Tarde', Noche:'Noche'})[turno] || turno;
+  const soloLectura = fechaEsAnterior(fecha);
   document.getElementById('inicio-resumen-turno').textContent =
-    (inicioManual ? 'Consultando: ' : 'Turno en curso: ') + etiquetaTurno + ' · ' + formatoFecha(fecha);
+    (inicioManual ? 'Consultando: ' : 'Turno en curso: ') + etiquetaTurno + ' · ' + formatoFecha(fecha) +
+    (soloLectura ? ' · Solo consulta (día anterior: no se pueden agregar registros)' : '');
 
   const filas = LINEAS.map(l=>{
     const a = auditorias.find(x=>x.folio === calcularFolio(l, fecha, turno));
@@ -1795,8 +1833,8 @@ function renderInicio(){
       <td>${pills} <span class="msg">${f.n}/${MUESTRAS.length}</span></td>
       <td>${estadoChk}</td>
       <td class="acciones-inicio">
-        <button class="btn btn-primario btn-sm" onclick="irACapturar('${f.linea}')">Capturar</button>
-        <button class="btn btn-gris btn-sm" onclick="irAChecklist('${f.linea}')">Checklist</button>
+        <button class="btn btn-primario btn-sm" onclick="irACapturar('${f.linea}')" ${soloLectura?'disabled title="Día anterior: solo consulta"':''}>Capturar</button>
+        <button class="btn btn-gris btn-sm" onclick="irAChecklist('${f.linea}')" ${soloLectura?'disabled title="Día anterior: solo consulta"':''}>Checklist</button>
       </td>
     </tr>`;
   }).join('');
