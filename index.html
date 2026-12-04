@@ -752,7 +752,7 @@ td.acciones-inicio{white-space:nowrap;}
       <div class="msg err" id="elim-error" style="min-height:18px;"></div>
       <div class="acciones">
         <button type="button" class="btn btn-secundario" onclick="cancelarEliminacion()">Cancelar</button>
-        <button type="button" class="btn btn-eliminar" onclick="confirmarEliminacion()">Eliminar definitivamente</button>
+        <button type="button" class="btn btn-eliminar" id="elim-btn-confirmar" onclick="confirmarEliminacion()">Eliminar definitivamente</button>
       </div>
     </div>
   </div>
@@ -781,7 +781,15 @@ const rtdb = firebase.database();
 const RUTA_RTDB = 'auditorias_extrusion';
 const RUTA_RTDB_CHK = 'checklist_extrusion';
 const RUTA_RTDB_BITACORA = 'bitacora_eliminaciones_extrusion';
-const CLAVE_ELIMINACION = 'CAMBIAR_ESTA_CLAVE'; // <-- define aquí la contraseña para eliminar registros
+/* La contraseña de eliminación ya NO está en el código. En Firebase se guarda solo su huella (SHA-256)
+   en la ruta RUTA_HASH_ELIMINACION; aquí se compara contra la huella de lo que escribe el usuario. */
+const RUTA_HASH_ELIMINACION = 'config_extrusion/hash_eliminacion';
+const SALT_ELIMINACION = 'zubex-ext-d0c18448f95d799f';
+async function sha256Hex(texto){
+  const datos = new TextEncoder().encode(texto);
+  const buf = await crypto.subtle.digest('SHA-256', datos);
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
 const MOTIVO_MIN_CARACTERES = 5;
 /* Teclado numérico en tablet: 'decimal' abre el teclado con números y punto/coma.
    Como ese teclado no trae "/" ni espacio, al enfocar un campo numérico aparece una barra
@@ -1919,19 +1927,43 @@ function cancelarEliminacion(){
   document.getElementById('overlay-eliminar').classList.remove('active');
   if(_resolverEliminacion){ _resolverEliminacion(null); _resolverEliminacion = null; }
 }
-function confirmarEliminacion(){
+async function confirmarEliminacion(){
   const clave = document.getElementById('elim-clave').value;
   const motivo = document.getElementById('elim-motivo').value.trim();
   const err = document.getElementById('elim-error');
-  if(clave !== CLAVE_ELIMINACION){
-    err.textContent = 'Contraseña incorrecta.';
-    return;
-  }
+  const btn = document.getElementById('elim-btn-confirmar');
+  if(!clave){ err.textContent = 'Escribe la contraseña de autorización.'; return; }
   if(motivo.length < MOTIVO_MIN_CARACTERES){
     err.textContent = 'Escribe el motivo de la eliminación (mínimo ' + MOTIVO_MIN_CARACTERES + ' caracteres).';
     return;
   }
+  err.textContent = '';
+  btn.disabled = true;
+  try{
+    if(!(window.crypto && crypto.subtle)){
+      err.textContent = 'Este navegador no permite validar la contraseña. Abre la página desde su dirección https.';
+      return;
+    }
+    const snap = await rtdb.ref(RUTA_HASH_ELIMINACION).once('value');
+    const hashGuardado = snap.val();
+    if(!hashGuardado){
+      err.textContent = 'No hay contraseña de eliminación configurada en la base de datos. Avisa al administrador.';
+      return;
+    }
+    const hashIngresado = await sha256Hex(SALT_ELIMINACION + clave);
+    if(hashIngresado !== String(hashGuardado).trim().toLowerCase()){
+      err.textContent = 'Contraseña incorrecta.';
+      return;
+    }
+  }catch(e){
+    console.error(e);
+    err.textContent = 'No se pudo verificar la contraseña (revisa la conexión). El registro no fue eliminado.';
+    return;
+  }finally{
+    btn.disabled = false;
+  }
   document.getElementById('overlay-eliminar').classList.remove('active');
+  document.getElementById('elim-clave').value = '';
   if(_resolverEliminacion){ _resolverEliminacion(motivo); _resolverEliminacion = null; }
 }
 
